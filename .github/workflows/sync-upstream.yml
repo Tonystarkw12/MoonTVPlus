@@ -23,7 +23,9 @@ jobs:
       - name: Merge upstream main
         id: sync
         env:
-          GH_TOKEN: ${{ github.token }}
+          # GITHUB_TOKEN 没有 workflow 文件写权限,上游改了 .github/workflows/* 时
+          # merge-upstream 会 422;必须用带 Contents+Workflows RW 的 fine-grained PAT
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
         run: |
           before=$(gh api repos/${GITHUB_REPOSITORY}/commits/main --jq .sha)
           set +e
