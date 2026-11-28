@@ -1,0 +1,53 @@
+# 同步上游 mtvpls/MoonTVPlus 并自动触发 Cloudflare 部署。
+# 注意:GitHub 会在仓库 60 天无活动后停掉定时工作流;上游持续发版则不会触发。
+name: Sync upstream & deploy
+
+on:
+  schedule:
+    - cron: '0 3 * * 1' # 每周一 11:00(UTC+8)
+  workflow_dispatch:
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    name: Sync from upstream
+    steps:
+      - name: Merge upstream main
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          before=$(gh api repos/${GITHUB_REPOSITORY}/commits/main --jq .sha)
+          set +e
+          resp=$(gh api -X POST repos/${GITHUB_REPOSITORY}/merge-upstream -F branch=main 2>&1)
+          code=$?
+          set -e
+          echo "$resp"
+          if [ $code -ne 0 ]; then
+            echo "::error::merge-upstream 失败(多半是冲突),需手动处理:https://github.com/${GITHUB_REPOSITORY}/compare/main...mtvpls:main"
+            exit 1
+          fi
+          after=$(gh api repos/${GITHUB_REPOSITORY}/commits/main --jq .sha)
+          if [ "$before" = "$after" ]; then
+            echo "上游无新提交,跳过部署"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "检测到新提交:$before -> $after"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Trigger Deploy to Cloudflare
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run cloudflare-deploy.yml --ref main
+          echo "已触发 cloudflare-deploy.yml"
